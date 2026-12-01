@@ -62,6 +62,12 @@ def numerical_sort(value):
     parts[1::2] = map(int, parts[1::2])
     return parts
 
+
+def alphabetical_sort_key(value):
+    """Case-insensitive natural sort key so names with numbers sort as humans expect."""
+    return numerical_sort(str(value).lower())
+
+
 class ReportSizeDeltas:
     """Methods for creating and submitting the memory usage change reports
 
@@ -539,6 +545,11 @@ class ReportSizeDeltas:
             for master_board in master_sketches_reports:
                 apply_renaming_logic(master_board[self.ReportKeys.sketches])
 
+        # Sort after renaming so duplicate suffixes (" (1)", " (2)") are included
+        sketches_reports = self._sort_sketches_reports(sketches_reports)
+        if master_sketches_reports:
+            master_sketches_reports = self._sort_sketches_reports(master_sketches_reports)
+
         for board in sketches_reports:
             detailed_report_data[0].append(board[self.ReportKeys.target].upper())
 
@@ -637,6 +648,12 @@ class ReportSizeDeltas:
                                         ram_p_min, ram_p_max])
             column_number += 2
 
+        # Keep sketch rows alphabetical even when a name first appears on a later board
+        detailed_report_data[2:] = sorted(
+            detailed_report_data[2:],
+            key=lambda row: alphabetical_sort_key(row[0]),
+        )
+
         logger.debug("Summary report data:\n" + str(summary_report_data))
 
         emoji_decreased = ":green_heart:"
@@ -718,6 +735,18 @@ class ReportSizeDeltas:
         report_markdown = report_markdown + "</details>\n"
         print("Report:\n" + report_markdown)
         return report_markdown
+
+    def _sort_sketches_reports(self, sketches_reports):
+        """Return reports with boards (by target) and sketches (by name) in alphabetical order."""
+        sorted_reports = sorted(
+            sketches_reports,
+            key=lambda board: alphabetical_sort_key(board[self.ReportKeys.target]),
+        )
+        for board in sorted_reports:
+            board[self.ReportKeys.sketches].sort(
+                key=lambda sketch: alphabetical_sort_key(sketch[self.ReportKeys.name])
+            )
+        return sorted_reports
 
     def comment_report(self, pr_number, report_markdown):
         """Submit the report as a comment on the PR thread
