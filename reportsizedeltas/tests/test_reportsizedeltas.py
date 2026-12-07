@@ -3,6 +3,7 @@ import filecmp
 import json
 import os
 import pathlib
+import re
 import tempfile
 import unittest.mock
 import urllib
@@ -1068,6 +1069,133 @@ def test_get_report_column_number(report, column_heading, expected_column_number
                           (True, -1, 1, ":grey_question: -1 - +1")])
 def test_get_summary_value(show_emoji, minimum, maximum, expected_value):
     assert reportsizedeltas.get_summary_value(show_emoji=show_emoji, minimum=minimum, maximum=maximum) == expected_value
+
+
+def _size_entry(flash_bytes=1000, ram_bytes=100):
+    return {
+        report_keys.flash_bytes: flash_bytes,
+        report_keys.flash_percentage: 1.0,
+        report_keys.ram_bytes: ram_bytes,
+        report_keys.ram_percentage: 1.0,
+    }
+
+
+def _sketch_report(name, flash_bytes=1000, ram_bytes=100):
+    return {
+        report_keys.name: name,
+        report_keys.sizes: [_size_entry(flash_bytes=flash_bytes, ram_bytes=ram_bytes)],
+    }
+
+
+def _board_report(target, sketches, board=None):
+    return {
+        report_keys.board: board or "espressif:esp32:" + target,
+        report_keys.target: target,
+        report_keys.sketches: sketches,
+    }
+
+
+def _first_column_cells(html_table):
+    """Return the first-column text of every data row in an HTML table."""
+    rows = re.findall(r"<tr>(.*?)</tr>", html_table, flags=re.DOTALL)
+    cells = []
+    for row in rows:
+        match = re.search(r"<t[dh][^>]*>(.*?)</t[dh]>", row)
+        if match:
+            cells.append(match.group(1))
+    return cells
+
+
+def _colspan_header_cells(html_table):
+    """Return the colspan header labels (board/target names) from a detailed table."""
+    return re.findall(r"<th colspan='2'[^>]*>(.*?)</th>", html_table)
+
+
+def test_alphabetical_sort_key():
+    names = ["ESP32S3", "esp32c61", "ESP32", "ESP32C3", "ESP32C6"]
+    assert sorted(names, key=reportsizedeltas.alphabetical_sort_key) == [
+        "ESP32",
+        "ESP32C3",
+        "ESP32C6",
+        "esp32c61",
+        "ESP32S3",
+    ]
+    assert sorted(["Foo10", "foo2", "Foo"], key=reportsizedeltas.alphabetical_sort_key) == [
+        "Foo",
+        "foo2",
+        "Foo10",
+    ]
+
+
+def test_generate_report_tables_are_alphabetical():
+    """Summary rows, detailed columns, and sketch rows are alphabetical regardless of input order."""
+    sketches_reports = [
+        _board_report(
+            "esp32s3",
+            [
+                _sketch_report("libraries/Zebra/Zebra.ino"),
+                _sketch_report("libraries/Apple/Apple.ino"),
+            ],
+        ),
+        _board_report(
+            "esp32",
+            [
+                _sketch_report("libraries/Mango/Mango.ino"),
+                _sketch_report("libraries/Apple/Apple.ino"),
+            ],
+        ),
+        _board_report(
+            "esp32c3",
+            [
+                _sketch_report("libraries/Banana/Banana.ino"),
+            ],
+        ),
+    ]
+    master_sketches_reports = [
+        _board_report(
+            "esp32s3",
+            [
+                _sketch_report("libraries/Zebra/Zebra.ino", flash_bytes=900, ram_bytes=90),
+                _sketch_report("libraries/Apple/Apple.ino", flash_bytes=900, ram_bytes=90),
+            ],
+        ),
+        _board_report(
+            "esp32",
+            [
+                _sketch_report("libraries/Mango/Mango.ino", flash_bytes=900, ram_bytes=90),
+                _sketch_report("libraries/Apple/Apple.ino", flash_bytes=900, ram_bytes=90),
+            ],
+        ),
+        _board_report(
+            "esp32c3",
+            [
+                _sketch_report("libraries/Banana/Banana.ino", flash_bytes=900, ram_bytes=90),
+            ],
+        ),
+    ]
+
+    report_size_deltas = get_reportsizedeltas_object()
+    report = report_size_deltas.generate_report(
+        sketches_reports=sketches_reports,
+        master_sketches_reports=master_sketches_reports,
+    )
+
+    summary_html, _, detailed_html = report.partition("<details>")
+
+    summary_first_cells = _first_column_cells(summary_html)
+    assert summary_first_cells[:2] == ["Memory", "Target"]
+    assert summary_first_cells[2:] == ["ESP32", "ESP32C3", "ESP32S3"]
+
+    assert _colspan_header_cells(detailed_html) == ["ESP32", "ESP32C3", "ESP32S3"]
+
+    detailed_first_cells = _first_column_cells(detailed_html)
+    assert detailed_first_cells[:2] == ["Target", "Example"]
+    assert detailed_first_cells[2:] == [
+        "libraries/Apple/Apple.ino",
+        "libraries/Banana/Banana.ino",
+        "libraries/Mango/Mango.ino",
+        "libraries/Zebra/Zebra.ino",
+    ]
 
 
 def test_generate_markdown_table():
